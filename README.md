@@ -134,7 +134,7 @@ Downgrades the database by one migration revision.
 
 ---
 
-# 🤖 Agent Nemo — Your AI Backend Assistant
+# 🤖 Agent Nemo — Your AI Backend Assistant( Experimental Beta )
 
 *Meet your intelligent backend development companion.*
 
