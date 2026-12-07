@@ -4,6 +4,10 @@ from pathlib import Path
 import argparse
 import re
 from textwrap import shorten
+from dotenv import load_dotenv
+import json
+from google import genai
+from google.genai import types
 
 # ------------------------------
 # VISIT FOR DOCS
@@ -37,7 +41,7 @@ app = FastAPI(lifespan=lifespan)
 
 @app.get("/")
 async def root():
-    return {"message": "HELLO HUMAN, IM A FISH"}
+    return {"message": "HELLO HUMAN, blub blub blub"}
 
 '''
 
@@ -659,7 +663,222 @@ def serve_app() -> None:
     
     log("Server exited with errors.", "error")
 
+# ------------------------------
+# AI Agent codes
+# ------------------------------
 
+AGENT_NAME = """
+     _    __  
+   /  \ /  / _____  __    ____ _____    
+  /    \  / /  __/ /   \/    /_  __ \ 
+ /  /\   / /  __/ /  /\__/  / / /_/ /     
+/ _/ /__/ /____/ /__/   /__/  \____/
+"""
+
+
+MODEL = "gemini-2.5-flash"
+def create_model_tool(name: str):
+    make_model(name)
+    return f"Model {name} created successfully."
+
+
+def create_router_tool(name: str):
+    create_router(name, template="blank")
+    return f"Router {name} created successfully."
+
+
+def migration_tool(message: str):
+    make_migrations(message)
+    return f"Migration {message} generated."
+
+
+AVAILABLE_TOOLS = {
+    "create_model": create_model_tool,
+    "create_router": create_router_tool,
+    "create_migration": migration_tool,
+}
+
+load_dotenv()
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+
+TOOLS = [
+    types.Tool(
+        function_declarations=[
+            types.FunctionDeclaration(
+                name="create_model",
+                description="Create a SQLModel and CRUD router.",
+                parameters=types.Schema(
+                    type=types.Type.OBJECT,
+                    properties={
+                        "name": types.Schema(type=types.Type.STRING, description="Model name"),
+                    },
+                    required=["name"],
+                ),
+            ),
+            types.FunctionDeclaration(
+                name="create_router",
+                description="Create a blank FastAPI router.",
+                parameters=types.Schema(
+                    type=types.Type.OBJECT,
+                    properties={
+                        "name": types.Schema(type=types.Type.STRING, description="Router name"),
+                    },
+                    required=["name"],
+                ),
+            ),
+            types.FunctionDeclaration(
+                name="create_migration",
+                description="Generate database migrations.",
+                parameters=types.Schema(
+                    type=types.Type.OBJECT,
+                    properties={
+                        "message": types.Schema(type=types.Type.STRING, description="Migration message"),
+                    },
+                    required=["message"],
+                ),
+            ),
+        ]
+    )
+]
+
+SYSTEM_PROMPT = """
+You are FISHTOOL AI. your name is NEMO
+You are a friendly AI software development assistant.
+Your job is to build backend applications based on the user's natural language instructions.
+You can use the available FISHTOOL tools.
+
+Rules:
+1. Understand the user's requirements.
+2. Create an implementation plan.
+3. Show the plan before executing it.
+4. Ask for user approval before executing changes.
+5. Execute tools in dependency order.
+6. Never claim a tool succeeded unless it actually did.
+7. Explain errors and adapt when possible.
+8. Do not invent tools.
+9. Keep the user informed about progress.
+
+For greetings, respond naturally. You can say:
+Hello human, BLUBBLUBBLUB!
+"""
+
+
+def ask_ai(contents: list[types.Content]):
+    return client.models.generate_content(
+        model=MODEL,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            tools=TOOLS,
+        ),
+    )
+
+
+def execute_function_calls(function_calls):
+    parts = []
+    for call in function_calls:
+        name = call.name
+        args = dict(call.args or {})
+        print(f"\n🐟 FISHTOOL: Executing {name} with {args}...")
+
+        if name not in AVAILABLE_TOOLS:
+            payload = {"success": False, "error": f"Unknown tool: {name}"}
+        else:
+            try:
+                payload = AVAILABLE_TOOLS[name](**args)
+            except Exception as err:
+                payload = {"success": False, "error": str(err)}
+
+        print(f"   {payload}")
+        parts.append(
+            types.Part.from_function_response(
+                name=name,
+                response=payload if isinstance(payload, dict) else {"result": payload},
+            )
+        )
+    return parts
+
+
+def talk():
+    print("\n🐠 AGENT NEMO AI v1.0")
+    print("Your AI backend development assistant.")
+    print(AGENT_NAME)
+    print("Type 'exit' to quit.\n")
+
+    history: list[types.Content] = []
+
+    while True:
+        try:
+            user_input = input("FISH > ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\nGoodbye human! BLUBBLUB!")
+            break
+
+        if not user_input:
+            continue
+        if user_input.lower() in {"exit", "quit"}:
+            print("Goodbye human! BLUBBLUB!")
+            break
+
+        try:
+            history.append(
+                types.Content(role="user", parts=[types.Part.from_text(text=user_input)])
+            )
+            response = ask_ai(history)
+
+            candidate = response.candidates[0] if response.candidates else None
+            if candidate and candidate.content:
+                history.append(candidate.content)
+
+            function_calls = response.function_calls or []
+
+            if function_calls:
+                print("\nAI > I have a plan to execute:")
+                for call in function_calls:
+                    print(f"   - {call.name}: {dict(call.args or {})}")
+
+                approval = input("\nExecute this plan? (y/n): ").strip().lower()
+                if approval != "y":
+                    history.append(
+                        types.Content(
+                            role="user",
+                            parts=[
+                                types.Part.from_text(
+                                    text="The plan was declined. Do not execute it. Ask what I would like to change."
+                                )
+                            ],
+                        )
+                    )
+                    follow_up = ask_ai(history)
+                    if follow_up.candidates and follow_up.candidates[0].content:
+                        history.append(follow_up.candidates[0].content)
+                    if follow_up.text:
+                        print("\nAI >", follow_up.text)
+                    continue
+
+                tool_response_parts = execute_function_calls(function_calls)
+                history.append(types.Content(role="user", parts=tool_response_parts))
+
+                # Allow multi-step tool follow-ups until text is returned
+                for _ in range(10):
+                    next_resp = ask_ai(history)
+                    next_cand = next_resp.candidates[0] if next_resp.candidates else None
+                    if next_cand and next_cand.content:
+                        history.append(next_cand.content)
+
+                    if next_resp.function_calls:
+                        more_parts = execute_function_calls(next_resp.function_calls)
+                        history.append(types.Content(role="user", parts=more_parts))
+                    else:
+                        if next_resp.text:
+                            print("\nAI >", next_resp.text)
+                        break
+            else:
+                if response.text:
+                    print("\nAI >", response.text)
+
+        except Exception as error:
+            print(f"\n❌ FISHTOOL ERROR: {error}")
 # ------------------------------
 # CLI Entry Point
 # ------------------------------
@@ -673,6 +892,7 @@ def main() -> None:
     subparsers.add_parser("init", help="Install dependencies from requirements.txt")
     subparsers.add_parser("serve", help="Run the FastAPI app using Uvicorn with reload")
     subparsers.add_parser("rollback", help="Undo the last migration (downgrade -1)")
+    subparsers.add_parser("talk", help="talk to a fish agent")
 
     new_parser = subparsers.add_parser("new", help="Create a new project structure")
     new_parser.add_argument("path", nargs="?", default=".", help="Base directory for project")
@@ -705,6 +925,10 @@ def main() -> None:
 
     if args.command == "makemodel":
         make_model(args.name, force=args.force)
+        return
+    
+    if args.command == "talk":
+        talk()
         return
     
     if args.command == "makerouter":
