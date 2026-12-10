@@ -135,7 +135,7 @@ Downgrades the database by one migration revision.
 ---
 
 # 🤖 Agent Nemo — Your AI Backend Assistant( Experimental Beta )
-*switch to branch agent for more*
+*switch to branch agent for more
 *Meet your intelligent backend development companion.*
 
 **Agent Nemo** is an AI-powered assistant integrated into FISHTOOL that allows you to interact with your FastAPI project using natural language.
